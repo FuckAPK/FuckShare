@@ -360,8 +360,8 @@ fun VideoToGIFCategory(settings: Settings, prefs: SharedPreferences) {
 @Composable
 fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
     val context = LocalContext.current
-    val launcherActivityName = "${context.packageName}.LauncherActivity"
-    val viewerActivityName = "${context.packageName}.ViewerActivity"
+    val launcherActivityName = "org.lyaaz.fuckshare.LauncherActivity"
+    val viewerActivityName = "org.lyaaz.fuckshare.ViewerActivity"
     var toastTimeMS by remember {
         mutableStateOf(
             settings.toastTimeMS.toString()
