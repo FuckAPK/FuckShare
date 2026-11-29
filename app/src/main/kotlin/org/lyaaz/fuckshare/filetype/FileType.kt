@@ -31,16 +31,18 @@ interface FileType {
          * Gets the file type from the file's URI.
          */
         fun fromUri(context: Context, uri: Uri): FileType {
-            val magickBytes = ByteArray(16)
+            val buffer = ByteArray(64)
+            var readCount = 0
             return runCatching {
-                context.contentResolver.openInputStream(uri)!!.buffered().use { uin ->
-                    ByteUtils.readNBytes(uin, magickBytes)
+                readCount = context.contentResolver.openInputStream(uri)!!.buffered().use { uin ->
+                    ByteUtils.readNBytes(uin, buffer)
                 }
-                fromMagickBytes(magickBytes)
+                fromMagickBytes(buffer.copyOf(readCount))
             }.onSuccess {
-                val magickByteStr = magickBytes.joinToString(separator = "") { str ->
-                    "%02X".format(str)
-                }
+                val magickByteStr = buffer.copyOf(minOf(readCount, 16))
+                    .joinToString(separator = "") { str ->
+                        "%02X".format(str)
+                    }
                 if (it == OtherType.UNKNOWN) {
                     Timber.w("Unknown file type: $uri, bytes: $magickByteStr")
                 } else {

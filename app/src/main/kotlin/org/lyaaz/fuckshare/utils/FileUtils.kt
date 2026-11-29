@@ -70,10 +70,14 @@ object FileUtils {
                 copyFileFromUri(context, uri, tempFile)
             }
             // video to gif
+            var convertedToGif = false
             if (fileType is VideoType && enableVideo2GIF(settings, tempFile)) {
                 video2gif(tempFile, settings)?.let {
+                    val originalVideo = tempFile
                     tempFile = it
+                    originalVideo.delete()
                     fileType = ImageType.GIF
+                    convertedToGif = true
                 } ?: run {
                     Handler(Looper.getMainLooper()).post {
                         Toast.makeText(
@@ -85,7 +89,7 @@ object FileUtils {
                 }
             }
             // rename
-            File(randomDir, createNewName(settings, fileType, originName)).let {
+            File(randomDir, createNewName(settings, fileType, originName, convertedToGif)).let {
                 if (tempFile.renameTo(it)) {
                     tempFile = it
                     Timber.d("Renamed: $tempFile -> $it")
@@ -205,14 +209,19 @@ object FileUtils {
                 }
             }
             exifHelper.postProcess(file)
-            if (imageType.supportMetadata) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    ExifHelper.writeBackMetadata(
-                        ExifInterface(input),
-                        ExifInterface(file),
-                        settings.exifTagsToKeep
-                    )
-                    Timber.d("rewrite metadata: $file, tags: ${settings.exifTagsToKeep}")
+            if (imageType.supportMetadata && settings.exifTagsToKeep.isNotEmpty()) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        ExifHelper.writeBackMetadata(
+                            ExifInterface(input),
+                            ExifInterface(file),
+                            settings.exifTagsToKeep
+                        )
+                        Timber.d("rewrite metadata: $file, tags: ${settings.exifTagsToKeep}")
+                    }
+                }.onFailure {
+                    // Keep the already-stripped valid image instead of discarding it and falling back to the unstripped original.
+                    Timber.w(it, "Failed to write back metadata tags for $uri; keeping stripped image")
                 }
             }
         } ?: run {
@@ -223,14 +232,15 @@ object FileUtils {
     private fun createNewName(
         settings: Settings,
         fileType: FileType,
-        originName: String
+        originName: String,
+        forceTypeExtension: Boolean = false
     ): String {
         val newNameNoExt =
             if (enableRandomName(settings, fileType))
                 AppUtils.randomString
             else
                 getFileNameNoExt(originName)
-        val ext = getExt(settings, fileType, originName)
+        val ext = getExt(settings, fileType, originName, forceTypeExtension)
         val newFullName = if (ext == null) newNameNoExt else "${newNameNoExt}.${ext}"
         Timber.d("new name: $newFullName")
         return newFullName
@@ -262,8 +272,13 @@ object FileUtils {
     /**
      * Gets the file extension based on user settings, file type, and original name.
      */
-    private fun getExt(settings: Settings, fileType: FileType, originName: String): String? {
-        var extension: String? = if (settings.enableFileTypeSniff) {
+    private fun getExt(
+        settings: Settings,
+        fileType: FileType,
+        originName: String,
+        forceTypeExtension: Boolean = false
+    ): String? {
+        var extension: String? = if (forceTypeExtension || settings.enableFileTypeSniff) {
             fileType.extension
         } else {
             null
@@ -316,8 +331,11 @@ object FileUtils {
             try {
                 retriever.setDataSource(video.path)
                 val frameCount =
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toInt() ?: 1
-                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 1000L
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                        ?.toIntOrNull()
+                        ?: throw IllegalStateException("Missing video frame count")
+                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 1000L
                 require(frameCount > 0 && duration > 0) { "Invalid video duration or frame count" }
                 val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
                     ?.toIntOrNull()?.takeIf { it > 0 }
