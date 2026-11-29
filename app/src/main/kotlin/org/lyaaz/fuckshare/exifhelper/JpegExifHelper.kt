@@ -73,6 +73,30 @@ class JpegExifHelper : ExifHelper {
                     break
                 }
 
+                0xE2.toByte() -> {   // APP2: preserve ICC_PROFILE for wide-gamut color accuracy
+                    ByteUtils.readFully(bis, lenBytes)
+                    chunkDataLength = lenBytes.toUShort(ByteOrder.BIG_ENDIAN).toLong() - 2
+                    if (chunkDataLength < 0) throw ImageFormatException()
+                    if (chunkDataLength >= ICC_PROFILE_HEADER.size) {
+                        val header = ByteArray(ICC_PROFILE_HEADER.size)
+                        ByteUtils.readFully(bis, header)
+                        chunkDataLength -= header.size
+                        if (header.contentEquals(ICC_PROFILE_HEADER)) {
+                            bos.write(maker)
+                            bos.write(lenBytes)
+                            bos.write(header)
+                            Timber.d("Copy ICC_PROFILE chunk: $makerName size: ${chunkDataLength + header.size + 4}")
+                            chunkDataLength -= FileUtils.copy(bis, bos, chunkDataLength)
+                        } else {
+                            Timber.d("Discard chunk: $makerName size: ${chunkDataLength + header.size + 4}")
+                            chunkDataLength -= ByteUtils.skipNBytes(bis, chunkDataLength)
+                        }
+                    } else {
+                        Timber.d("Discard chunk: $makerName size: ${chunkDataLength + 4}")
+                        chunkDataLength -= ByteUtils.skipNBytes(bis, chunkDataLength)
+                    }
+                }
+
                 in jpegSkippableChunks -> {
                     ByteUtils.readFully(bis, lenBytes)
                     chunkDataLength = lenBytes.toUShort(ByteOrder.BIG_ENDIAN).toLong() - 2
@@ -100,10 +124,11 @@ class JpegExifHelper : ExifHelper {
     }
 
     companion object {
+        private val ICC_PROFILE_HEADER = "ICC_PROFILE\u0000".toByteArray(Charsets.US_ASCII)
+        // APP14 (0xEE, Adobe color transform) is intentionally preserved so CMYK/YCCK/Adobe RGB JPEGs keep accurate colors.
         private val jpegSkippableChunks = setOf(
             0xE0.toByte(),
             0xE1.toByte(),
-            0xE2.toByte(),
             0xE3.toByte(),
             0xE4.toByte(),
             0xE5.toByte(),
@@ -115,7 +140,6 @@ class JpegExifHelper : ExifHelper {
             0xEB.toByte(),
             0xEC.toByte(),
             0xED.toByte(),
-            0xEE.toByte(),
             0xEF.toByte(),
             0xFE.toByte()
         )

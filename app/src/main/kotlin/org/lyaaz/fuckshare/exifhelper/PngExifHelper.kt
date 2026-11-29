@@ -59,6 +59,7 @@ class PngExifHelper : ExifHelper {
             "acTL",  //   animation control
             "bKGD",  //   background color
             "cHRM",  //   Primary Chromaticities
+            "cICP",  //   Coding-independent code points (HDR / wide gamut)
             "gAMA",  //   Gamma
             "gIFg",  //   GIFGraphicControlExtension
             "gIFt",  //   GIFPlainTextExtension
@@ -66,6 +67,7 @@ class PngExifHelper : ExifHelper {
             "fcTL",  // * frame control
             "fdAT",  // * frame data
             "hIST",  //   PaletteHistogram
+            "iCCP",  //   Embedded ICC profile
             "IDAT",  // * image data
             "IEND",  // * trailer
             "IHDR",  // * header
