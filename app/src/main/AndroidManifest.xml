@@ -63,6 +63,14 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".ShareAsyncActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.FuckShare.Transparent" />
+
         <activity-alias
             android:name=".ViewerActivity"
             android:enabled="false"
@@ -82,23 +90,24 @@
         <activity
             android:name=".shortcut.ClearCacheActivity"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:icon="@mipmap/ic_shortcut_clear"
             android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
             android:name=".shortcut.ResetSettingsActivity"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:icon="@mipmap/ic_reset"
             android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
             android:name=".ContentProxyActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.AppCompat.NoActionBar">
+            android:theme="@style/Theme.FuckShare.Transparent">
             <intent-filter>
                 <action android:name="android.intent.action.GET_CONTENT" />
 
