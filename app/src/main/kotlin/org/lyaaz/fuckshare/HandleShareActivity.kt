@@ -10,6 +10,19 @@ import android.os.Build
 import android.os.Bundle
 import android.service.chooser.ChooserAction
 import androidx.core.app.ShareCompat.IntentBuilder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import org.lyaaz.fuckshare.filetype.AudioType
 import org.lyaaz.fuckshare.filetype.FileType
 import org.lyaaz.fuckshare.filetype.ImageType
@@ -17,14 +30,10 @@ import org.lyaaz.fuckshare.filetype.VideoType
 import org.lyaaz.fuckshare.utils.AppUtils
 import org.lyaaz.fuckshare.utils.FileUtils
 import org.lyaaz.fuckshare.utils.IntentUtils
+import org.lyaaz.fuckshare.utils.QrCodeUtils
 import timber.log.Timber
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
-import java.util.stream.Collectors
 
 class HandleShareActivity : Activity() {
     private var handedOff = false
@@ -32,7 +41,6 @@ class HandleShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appContext = applicationContext
-        AppUtils.timberPlantTree(appContext)
         val prefs = AppUtils.getPrefs(appContext)
         val settings = Settings.getInstance(prefs)
 
@@ -43,39 +51,47 @@ class HandleShareActivity : Activity() {
 
         val incomingIntent = Intent(intent)
         val uris = IntentUtils.getUrisFromIntent(incomingIntent)
-        val future = CompletableFuture.supplyAsync(
-            { prepareShare(appContext, incomingIntent, settings) },
-            shareExecutor
-        )
+        val deferred = shareScope.async {
+            prepareShare(appContext, incomingIntent, settings)
+        }
 
         try {
             // Fast path: finish inside Theme.NoDisplay so normal shares never create a window or flash.
-            val result = future.get(FAST_PATH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            completeShare(this, settings, result)
-        } catch (_: TimeoutException) {
-            // Slow path (e.g. video-to-GIF or large batches): hand off to a transparent Activity to avoid ANR.
-            val token = UUID.randomUUID().toString()
-            pendingTasks[token] = PendingShareTask(future, settings)
-            val handoffIntent = Intent(this, ShareAsyncActivity::class.java).apply {
-                putExtra(ShareAsyncActivity.EXTRA_TOKEN, token)
-                if (callingActivity != null) {
-                    addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
-                }
-                if (uris.isNotEmpty()) {
-                    val clip = ClipData.newRawUri("share", uris[0])
-                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
-                    clipData = clip
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val result = runBlocking {
+                withTimeoutOrNull(FAST_PATH_TIMEOUT_MS) {
+                    deferred.await()
                 }
             }
-            try {
-                startActivity(handoffIntent)
-                handedOff = true
-            } catch (e: Exception) {
-                pendingTasks.remove(token)
-                Timber.e(e, "Failed to hand off slow share")
-                setResult(RESULT_CANCELED)
+            if (result != null) {
+                completeShare(this, settings, result)
+            } else {
+                // Slow path (e.g. video-to-GIF or large batches): hand off to a transparent Activity to avoid ANR.
+                val token = UUID.randomUUID().toString()
+                pendingTasks[token] = PendingShareTask(deferred, settings)
+                val handoffIntent = Intent(this, ShareAsyncActivity::class.java).apply {
+                    putExtra(ShareAsyncActivity.EXTRA_TOKEN, token)
+                    if (callingActivity != null) {
+                        addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
+                    }
+                    if (uris.isNotEmpty()) {
+                        val clip = ClipData.newRawUri("share", uris[0])
+                        uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                        clipData = clip
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                try {
+                    startActivity(handoffIntent)
+                    handedOff = true
+                } catch (e: Exception) {
+                    pendingTasks.remove(token)?.deferred?.cancel()
+                    Timber.e(e, "Failed to hand off slow share")
+                    setResult(RESULT_CANCELED)
+                }
             }
+        } catch (e: CancellationException) {
+            Timber.d(e, "Share cancelled")
+            setResult(RESULT_CANCELED)
         } catch (e: Exception) {
             Timber.e(e, "Failed to prepare share")
             setResult(RESULT_CANCELED)
@@ -97,7 +113,7 @@ class HandleShareActivity : Activity() {
     )
 
     internal data class PendingShareTask(
-        val future: CompletableFuture<ShareResult>,
+        val deferred: Deferred<ShareResult>,
         val settings: Settings
     )
 
@@ -105,10 +121,14 @@ class HandleShareActivity : Activity() {
         private const val MAX_CHOOSER_CUSTOM_ACTIONS = 5
         private const val FAST_PATH_TIMEOUT_MS = 400L
 
-        private val shareExecutor = Executors.newCachedThreadPool()
+        private val shareScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val pendingTasks = ConcurrentHashMap<String, PendingShareTask>()
 
         internal fun takePendingTask(token: String): PendingShareTask? = pendingTasks.remove(token)
+
+        internal fun cancelPendingTask(token: String) {
+            pendingTasks.remove(token)?.deferred?.cancel()
+        }
 
         internal fun completeShare(activity: Activity, settings: Settings, result: ShareResult) {
             if (result.failedCount > 0) {
@@ -128,11 +148,11 @@ class HandleShareActivity : Activity() {
             }
         }
 
-        private fun prepareShare(
+        private suspend fun prepareShare(
             context: Context,
             incomingIntent: Intent,
             settings: Settings
-        ): ShareResult {
+        ): ShareResult = coroutineScope {
             val uris = IntentUtils.getUrisFromIntent(incomingIntent)
             val text = incomingIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)
             val subject = incomingIntent.getStringExtra(Intent.EXTRA_SUBJECT)
@@ -146,9 +166,16 @@ class HandleShareActivity : Activity() {
                 subject?.let { setSubject(it) }
                 htmlText?.let { setHtmlText(it) }
             }
-            val rawProcessed = uris.parallelStream()
-                .map { FileUtils.refreshUri(context, settings, it) }
-                .collect(Collectors.toList())
+
+            val rawProcessed = uris.map { uri ->
+                async {
+                    FileUtils.processingSemaphore.withPermit {
+                        val coroutineContext = currentCoroutineContext()
+                        FileUtils.refreshUri(context, settings, uri) { !coroutineContext.isActive }
+                    }
+                }
+            }.awaitAll()
+
             val failedCount = rawProcessed.count { it == null }
             if (failedCount > 0) {
                 Timber.e("Failed to process $failedCount of ${uris.size}")
@@ -157,7 +184,7 @@ class HandleShareActivity : Activity() {
 
             if (processedUris.isEmpty() && text == null && htmlText == null && subject == null) {
                 Timber.w("Nothing left to share after processing ${uris.size} URIs")
-                return ShareResult(null, failedCount, uris.size)
+                return@coroutineScope ShareResult(null, failedCount, uris.size)
             }
 
             val resolvedType = retrieveType(processedUris)
@@ -173,7 +200,7 @@ class HandleShareActivity : Activity() {
 
             val chooserIntent = setupChooser(context, incomingIntent, settings, ib)
             Timber.d("chooser intent: $chooserIntent")
-            return ShareResult(chooserIntent, failedCount, uris.size)
+            ShareResult(chooserIntent, failedCount, uris.size)
         }
 
         fun retrieveType(pairs: List<Pair<Uri, FileType>>): String? {
@@ -222,23 +249,19 @@ class HandleShareActivity : Activity() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val chooserActions = mutableListOf<ChooserAction>()
-                IntentUtils.restoreArrayExtras<ChooserAction>(
-                    incomingIntent,
-                    chooserIntent,
-                    Intent.EXTRA_CHOOSER_CUSTOM_ACTIONS
-                )
-                // restore original chooser action
+                // Restore original chooser custom actions directly from incoming intent
                 IntentUtils.getParcelableArrayExtra<ChooserAction>(
-                    chooserIntent,
-                    Intent.EXTRA_CHOOSER_CUSTOM_ACTIONS
+                    incomingIntent,
+                    "${Intent.EXTRA_CHOOSER_CUSTOM_ACTIONS}${IntentUtils.EXTRAS_KEY_SUFFIX}"
                 )?.let { chooserActions.addAll(it) }
-                // add qrcode to text action
+
+                // Add QR code to text action
                 if (settings.enableQRCodeToTextAction) {
                     val uris = IntentUtils.getUrisFromIntent(ib.intent)
                     if (ib.intent.type?.startsWith("image/") == true && uris.size == 1) {
-                        FileUtils.imageToBitmap(context, uris[0])?.let { bitmap ->
+                        QrCodeUtils.imageToBitmap(context, uris[0])?.let { bitmap ->
                             try {
-                                FileUtils.decodeQRCode(bitmap)?.let { text ->
+                                QrCodeUtils.decodeQRCode(bitmap)?.let { text ->
                                     Timber.i("decoded qrcode: $text")
                                     chooserActions.add(
                                         IntentUtils.createCopyTextAction(context, text)
@@ -250,15 +273,13 @@ class HandleShareActivity : Activity() {
                         }
                     }
                 }
-                // add text to link action
+                // Add text to link action
                 if (settings.enableTextToLinkAction && AppUtils.hasOverlayPermission(context)) {
                     incomingIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { text ->
                         extractUrls(text)
-                            .takeIf {
-                                it.isNotEmpty()
-                            }?.let {
-                                IntentUtils.createOpenLinkAction(context, it)
-                            }?.let {
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { IntentUtils.createOpenLinkAction(context, it) }
+                            ?.let {
                                 Timber.d("custom actions: $it")
                                 chooserActions.addAll(it)
                             }
@@ -277,9 +298,6 @@ class HandleShareActivity : Activity() {
             return chooserIntent
         }
 
-        /**
-         * extract urls from text
-         */
         private fun extractUrls(text: String): List<String> {
             val urlPattern = """https?://[^\s，,“”"()（）【】\[\]]+(?<!\.)""".toRegex()
             val urls = urlPattern.findAll(text).map { it.value }.toList()

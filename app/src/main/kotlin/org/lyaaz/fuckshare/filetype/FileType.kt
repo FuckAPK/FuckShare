@@ -1,10 +1,8 @@
 package org.lyaaz.fuckshare.filetype
 
-import android.content.Context
-import android.net.Uri
 import org.lyaaz.fuckshare.utils.ByteUtils
 import timber.log.Timber
-import java.nio.ByteBuffer
+import java.io.File
 
 interface FileType {
     val extension: String?
@@ -13,40 +11,46 @@ interface FileType {
         get() = false
 
     fun signatureMatch(bytes: ByteArray): Boolean {
-        return signatures?.parallelStream()?.anyMatch { integerMap ->
-            integerMap.entries.parallelStream()
-                .allMatch {
-                    if (bytes.size < it.key + it.value.size) {
-                        Timber.e("bytes size too small to compare with signature")
-                        return@allMatch false
-                    }
-                    ByteBuffer.wrap(it.value)
-                        .equals(ByteBuffer.wrap(bytes, it.key, it.value.size))
+        val sigs = signatures ?: return false
+        return sigs.any { pattern ->
+            pattern.all { (offset, expected) ->
+                if (bytes.size < offset + expected.size) {
+                    false
+                } else {
+                    expected.indices.all { i -> bytes[offset + i] == expected[i] }
                 }
-        } ?: false
+            }
+        }
     }
 
     companion object {
+        private const val HEADER_SNIFF_SIZE = 64
+
+        private val allTypes: List<FileType> = buildList {
+            addAll(ImageType.entries)
+            addAll(VideoType.entries)
+            addAll(AudioType.entries)
+            addAll(OtherType.entries)
+        }
+
         /**
-         * Gets the file type from the file's URI.
+         * Determines the file type by reading the header of a local file.
          */
-        fun fromUri(context: Context, uri: Uri): FileType {
-            val buffer = ByteArray(64)
+        fun fromFile(file: File): FileType {
+            val buffer = ByteArray(HEADER_SNIFF_SIZE)
             var readCount = 0
             return runCatching {
-                readCount = context.contentResolver.openInputStream(uri)!!.buffered().use { uin ->
-                    ByteUtils.readNBytes(uin, buffer)
+                readCount = file.inputStream().use { input ->
+                    ByteUtils.readNBytes(input, buffer)
                 }
-                fromMagickBytes(buffer.copyOf(readCount))
+                fromMagicBytes(buffer.copyOf(readCount))
             }.onSuccess {
-                val magickByteStr = buffer.copyOf(minOf(readCount, 16))
-                    .joinToString(separator = "") { str ->
-                        "%02X".format(str)
-                    }
+                val magicByteStr = buffer.copyOf(minOf(readCount, 16))
+                    .joinToString(separator = "") { byte -> "%02X".format(byte) }
                 if (it == OtherType.UNKNOWN) {
-                    Timber.w("Unknown file type: $uri, bytes: $magickByteStr")
+                    Timber.w("Unknown file type: $file, bytes: $magicByteStr")
                 } else {
-                    Timber.i("File type: $it, uri: $uri, bytes: $magickByteStr")
+                    Timber.i("File type: $it, file: $file, bytes: $magicByteStr")
                 }
             }.onFailure {
                 Timber.e(it)
@@ -56,17 +60,8 @@ interface FileType {
         /**
          * Determines the file type based on the file's byte signature.
          */
-        private fun fromMagickBytes(bytes: ByteArray): FileType {
-            val fileTypes = setOf(
-                *ImageType.entries.toTypedArray(),
-                *VideoType.entries.toTypedArray(),
-                *AudioType.entries.toTypedArray(),
-                *OtherType.entries.toTypedArray()
-            )
-            return fileTypes.parallelStream()
-                .filter { it.signatureMatch(bytes) }
-                .findAny()
-                .orElse(OtherType.UNKNOWN)
+        internal fun fromMagicBytes(bytes: ByteArray): FileType {
+            return allTypes.firstOrNull { it.signatureMatch(bytes) } ?: OtherType.UNKNOWN
         }
     }
 }
