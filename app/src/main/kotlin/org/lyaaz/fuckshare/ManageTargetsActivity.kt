@@ -1,15 +1,19 @@
 package org.lyaaz.fuckshare
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.drawable.Drawable
 import android.os.Bundle
-import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -54,9 +61,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.edit
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.lyaaz.fuckshare.utils.AppUtils
 import org.lyaaz.ui.PreferenceGroup
@@ -64,12 +74,13 @@ import org.lyaaz.ui.SettingsList
 import org.lyaaz.ui.SettingsScaffold
 import org.lyaaz.ui.SwitchPreferenceItem
 import org.lyaaz.ui.theme.AppTheme
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 data class ShareTargetActivityInfo(
     val componentName: ComponentName,
     val activityName: String,
     val className: String,
-    val icon: android.graphics.drawable.Drawable,
     val isEnabled: Boolean,
     val acceptedTypes: Set<String>
 )
@@ -77,50 +88,200 @@ data class ShareTargetActivityInfo(
 data class ShareTargetAppInfo(
     val packageName: String,
     val appName: String,
-    val icon: android.graphics.drawable.Drawable,
+    val icon: ImageBitmap,
     val isEnabled: Boolean,
     val activities: List<ShareTargetActivityInfo>
 )
 
+class ManageTargetsViewModel : ViewModel() {
+    var appTargets by mutableStateOf<List<ShareTargetAppInfo>>(emptyList())
+        private set
+    var isLoading by mutableStateOf(true)
+        private set
+    val expandedStates = mutableStateMapOf<String, Boolean>()
+
+    private var started = false
+    private val activityResolveInfos = ConcurrentHashMap<ComponentName, ResolveInfo>()
+    private val activityIcons = ConcurrentHashMap<ComponentName, CachedIcon>()
+
+    private data class CachedIcon(val bitmap: ImageBitmap?)
+
+    fun ensureLoaded(context: Context) {
+        if (started) return
+        started = true
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            appTargets = withContext(Dispatchers.IO) {
+                scanShareTargets(appContext)
+            }
+            isLoading = false
+        }
+    }
+
+    fun getCachedActivityIcon(componentName: ComponentName): ImageBitmap? {
+        return activityIcons[componentName]?.bitmap
+    }
+
+    suspend fun loadActivityIcon(context: Context, componentName: ComponentName): ImageBitmap? {
+        activityIcons[componentName]?.let { return it.bitmap }
+        val appContext = context.applicationContext
+        val sizePx = dpToPx(appContext, 32)
+        return withContext(Dispatchers.IO) {
+            val bitmap = runCatching {
+                val pm = appContext.packageManager
+                val drawable = activityResolveInfos[componentName]?.loadIcon(pm)
+                    ?: pm.getActivityInfo(
+                        componentName,
+                        PackageManager.MATCH_DISABLED_COMPONENTS
+                    ).loadIcon(pm)
+                drawable.toIconBitmap(sizePx)
+            }.getOrNull()
+            activityIcons[componentName] = CachedIcon(bitmap)
+            bitmap
+        }
+    }
+
+    private fun dpToPx(context: Context, dp: Int): Int {
+        return (dp * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+    }
+
+    private fun Drawable.toIconBitmap(sizePx: Int): ImageBitmap {
+        return toBitmap(width = sizePx, height = sizePx).asImageBitmap()
+    }
+
+    private class ActivityAccumulator(
+        val componentName: ComponentName,
+        val activityName: String,
+        val className: String,
+        val isEnabled: Boolean,
+        val acceptedTypes: MutableSet<String> = linkedSetOf()
+    )
+
+    private class AppAccumulator(
+        val packageName: String,
+        val appName: String,
+        val icon: ImageBitmap,
+        val isEnabled: Boolean,
+        val activities: MutableList<ShareTargetActivityInfo> = mutableListOf()
+    )
+
+    private fun scanShareTargets(context: Context): List<ShareTargetAppInfo> {
+        val pm = context.packageManager
+        val appIconSizePx = dpToPx(context, 40)
+        val types = listOf("*/*", "text/plain", "image/*", "video/*", "audio/*", "application/*")
+        val actions = listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
+
+        val activityMap = linkedMapOf<ComponentName, ActivityAccumulator>()
+        val appMap = linkedMapOf<String, AppAccumulator>()
+
+        for (action in actions) {
+            for (type in types) {
+                val intent = Intent(action).apply { setType(type) }
+                val resolveInfos = pm.queryIntentActivities(
+                    intent,
+                    PackageManager.MATCH_ALL or PackageManager.MATCH_DISABLED_COMPONENTS
+                )
+                for (ri in resolveInfos) {
+                    val packageName = ri.activityInfo.packageName
+                    if (packageName == context.packageName) continue
+
+                    val activityName = ri.activityInfo.name
+                    val componentName = ComponentName(packageName, activityName)
+
+                    val existingRi = activityResolveInfos[componentName]
+                    if (existingRi == null || (existingRi.icon == 0 && ri.icon != 0)) {
+                        activityResolveInfos[componentName] = ri
+                    }
+
+                    val accumulator = activityMap.getOrPut(componentName) {
+                        ActivityAccumulator(
+                            componentName = componentName,
+                            activityName = ri.loadLabel(pm).toString(),
+                            className = ri.activityInfo.name,
+                            isEnabled = when (pm.getComponentEnabledSetting(componentName)) {
+                                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> ri.activityInfo.enabled
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                                else -> false
+                            }
+                        )
+                    }
+                    accumulator.acceptedTypes.add(type)
+
+                    if (!appMap.containsKey(packageName)) {
+                        appMap[packageName] = AppAccumulator(
+                            packageName = packageName,
+                            appName = ri.activityInfo.applicationInfo.loadLabel(pm).toString(),
+                            icon = ri.activityInfo.applicationInfo.loadIcon(pm)
+                                .toIconBitmap(appIconSizePx),
+                            isEnabled = ri.activityInfo.applicationInfo.enabled
+                        )
+                    }
+                }
+            }
+        }
+
+        activityMap.values.forEach { acc ->
+            appMap[acc.componentName.packageName]?.activities?.add(
+                ShareTargetActivityInfo(
+                    componentName = acc.componentName,
+                    activityName = acc.activityName,
+                    className = acc.className,
+                    isEnabled = acc.isEnabled,
+                    acceptedTypes = acc.acceptedTypes.toSet()
+                )
+            )
+        }
+
+        val currentExcluded = Settings.getInstance(AppUtils.getPrefs(context)).excludedTargets
+        return appMap.values.map { app ->
+            ShareTargetAppInfo(
+                packageName = app.packageName,
+                appName = app.appName,
+                icon = app.icon,
+                isEnabled = app.isEnabled,
+                activities = app.activities.sortedWith(
+                    compareBy<ShareTargetActivityInfo> { it.activityName }.thenBy { it.className }
+                )
+            )
+        }.sortedWith(
+            compareByDescending<ShareTargetAppInfo> { app ->
+                app.activities.any { currentExcluded.contains(it.componentName.flattenToString()) }
+            }.thenBy { it.appName }
+        )
+    }
+}
+
 class ManageTargetsActivity : ComponentActivity() {
+    private val viewModel: ManageTargetsViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppUtils.timberPlantTree(this)
         enableEdgeToEdge()
         setContent {
             AppTheme {
-                ManageTargetsScreen()
+                ManageTargetsScreen(viewModel)
             }
         }
     }
 }
 
 @Composable
-fun ManageTargetsScreen() {
+fun ManageTargetsScreen(viewModel: ManageTargetsViewModel) {
     val context = LocalContext.current
     val prefs = remember { AppUtils.getPrefs(context) }
-    var excludedTargets by remember {
-        mutableStateOf(prefs.getStringSet(Settings.PREF_EXCLUDED_TARGETS, emptySet()) ?: emptySet())
-    }
-    var showDisabledApps by remember {
-        mutableStateOf(
-            prefs.getBoolean(
-                Settings.PREF_SHOW_DISABLED_APPS,
-                Settings.DEFAULT_SHOW_DISABLED_APPS
-            )
-        )
-    }
-    var showDisabledComponents by remember {
-        mutableStateOf(
-            prefs.getBoolean(
-                Settings.PREF_SHOW_DISABLED_COMPONENTS,
-                Settings.DEFAULT_SHOW_DISABLED_COMPONENTS
-            )
-        )
+    val settings = remember { Settings.getInstance(prefs) }
+    var excludedTargets by remember { mutableStateOf(settings.excludedTargets) }
+    var showDisabledApps by remember { mutableStateOf(settings.showDisabledApps) }
+    var showDisabledComponents by remember { mutableStateOf(settings.showDisabledComponents) }
+
+    LaunchedEffect(Unit) {
+        viewModel.ensureLoaded(context)
     }
 
-    var appTargets by remember { mutableStateOf<List<ShareTargetAppInfo>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    val appTargets = viewModel.appTargets
+    val isLoading = viewModel.isLoading
+    val expandedStates = viewModel.expandedStates
+
     val visibleAppTargets = remember(appTargets, showDisabledApps, showDisabledComponents) {
         if (showDisabledApps && showDisabledComponents) {
             appTargets
@@ -138,7 +299,6 @@ fun ManageTargetsScreen() {
         }
     }
 
-    val expandedStates = remember { mutableStateMapOf<String, Boolean>() }
     var actionsExpanded by remember { mutableStateOf(false) }
     // Rule validity always uses the full scan, never the display-filtered list.
     val activeComponents = remember(appTargets) {
@@ -152,81 +312,9 @@ fun ManageTargetsScreen() {
         excludedTargets.count { it !in activeComponents }
     }
 
-    LaunchedEffect(Unit) {
-        val loadedTargets = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val types =
-                listOf("*/*", "text/plain", "image/*", "video/*", "audio/*", "application/*")
-            val actions = listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
-
-            val activityMap = mutableMapOf<ComponentName, ShareTargetActivityInfo>()
-            val appMap = mutableMapOf<String, ShareTargetAppInfo>()
-
-            for (action in actions) {
-                for (type in types) {
-                    val intent = Intent(action).apply { setType(type) }
-                    val resolveInfos = pm.queryIntentActivities(
-                        intent,
-                        PackageManager.MATCH_ALL or PackageManager.MATCH_DISABLED_COMPONENTS
-                    )
-                    for (ri in resolveInfos) {
-                        val packageName = ri.activityInfo.packageName
-                        if (packageName == context.packageName) continue // exclude ourselves
-
-                        val activityName = ri.activityInfo.name
-                        val componentName = ComponentName(packageName, activityName)
-
-                        val extActivity = activityMap.getOrPut(componentName) {
-                            ShareTargetActivityInfo(
-                                componentName = componentName,
-                                activityName = ri.loadLabel(pm).toString(),
-                                className = ri.activityInfo.name,
-                                icon = ri.loadIcon(pm),
-                                isEnabled = when (pm.getComponentEnabledSetting(componentName)) {
-                                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> ri.activityInfo.enabled
-                                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-                                    else -> false
-                                },
-                                acceptedTypes = mutableSetOf()
-                            )
-                        }
-                        (extActivity.acceptedTypes as MutableSet).add(type)
-
-                        if (!appMap.containsKey(packageName)) {
-                            appMap[packageName] = ShareTargetAppInfo(
-                                packageName = packageName,
-                                appName = ri.activityInfo.applicationInfo.loadLabel(pm).toString(),
-                                icon = ri.activityInfo.applicationInfo.loadIcon(pm),
-                                isEnabled = ri.activityInfo.applicationInfo.enabled,
-                                activities = mutableListOf()
-                            )
-                        }
-                    }
-                }
-            }
-
-            // assign activities to apps
-            activityMap.values.forEach { act ->
-                val app = appMap[act.componentName.packageName]
-                if (app != null) {
-                    (app.activities as MutableList).add(act)
-                }
-            }
-
-            val currentExcluded =
-                prefs.getStringSet(Settings.PREF_EXCLUDED_TARGETS, emptySet()) ?: emptySet()
-            appMap.values.toList().sortedWith(compareByDescending<ShareTargetAppInfo> { app ->
-                app.activities.any { currentExcluded.contains(it.componentName.flattenToString()) }
-            }.thenBy { it.appName })
-        }
-        appTargets = loadedTargets
-        isLoading = false
-    }
-
-    LaunchedEffect(excludedTargets) {
-        if (!isLoading) {
-            prefs.edit { putStringSet(Settings.PREF_EXCLUDED_TARGETS, excludedTargets) }
-        }
+    fun updateExcludedTargets(newSet: Set<String>) {
+        excludedTargets = newSet
+        prefs.edit { putStringSet(Settings.PREF_EXCLUDED_TARGETS, newSet) }
     }
 
     SettingsScaffold(
@@ -270,7 +358,10 @@ fun ManageTargetsScreen() {
                                 actionsExpanded = false
                                 showDisabledComponents = !showDisabledComponents
                                 prefs.edit {
-                                    putBoolean(Settings.PREF_SHOW_DISABLED_COMPONENTS, showDisabledComponents)
+                                    putBoolean(
+                                        Settings.PREF_SHOW_DISABLED_COMPONENTS,
+                                        showDisabledComponents
+                                    )
                                 }
                             }
                         )
@@ -306,9 +397,9 @@ fun ManageTargetsScreen() {
                             enabled = inactiveCount > 0,
                             onClick = {
                                 actionsExpanded = false
-                                excludedTargets = excludedTargets.filterTo(mutableSetOf()) {
-                                    it in activeComponents
-                                }
+                                updateExcludedTargets(
+                                    excludedTargets.filterTo(mutableSetOf()) { it in activeComponents }
+                                )
                             }
                         )
                     }
@@ -330,6 +421,7 @@ fun ManageTargetsScreen() {
                             expandedStates[app.packageName] = expanded
                         },
                         excludedTargets = excludedTargets,
+                        viewModel = viewModel,
                         onActivitiesStateChanged = { actComponents, isExcluded ->
                             val newSet = excludedTargets.toMutableSet()
                             if (isExcluded) {
@@ -337,7 +429,7 @@ fun ManageTargetsScreen() {
                             } else {
                                 actComponents.forEach { newSet.remove(it.flattenToString()) }
                             }
-                            excludedTargets = newSet
+                            updateExcludedTargets(newSet)
                         }
                     )
                 }
@@ -352,8 +444,10 @@ fun AppTargetItem(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     excludedTargets: Set<String>,
+    viewModel: ManageTargetsViewModel,
     onActivitiesStateChanged: (List<ComponentName>, Boolean) -> Unit
 ) {
+    val context = LocalContext.current
     val excludedCount =
         app.activities.count { excludedTargets.contains(it.componentName.flattenToString()) }
     val totalCount = app.activities.size
@@ -407,9 +501,9 @@ fun AppTargetItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                AndroidView(
-                    factory = { ctx -> ImageView(ctx) },
-                    update = { it.setImageDrawable(app.icon) },
+                Image(
+                    bitmap = app.icon,
+                    contentDescription = null,
                     modifier = Modifier.size(40.dp)
                 )
                 Column(
@@ -473,6 +567,12 @@ fun AppTargetItem(
                 ) {
                     app.activities.forEach { act ->
                         val isExcluded = excludedTargets.contains(act.componentName.flattenToString())
+                        val activityIcon by produceState(
+                            initialValue = viewModel.getCachedActivityIcon(act.componentName) ?: app.icon,
+                            key1 = act.componentName
+                        ) {
+                            viewModel.loadActivityIcon(context, act.componentName)?.let { value = it }
+                        }
                         SwitchPreferenceItem(
                             title = act.activityName,
                             summary = buildString {
@@ -489,9 +589,9 @@ fun AppTargetItem(
                                 onActivitiesStateChanged(listOf(act.componentName), excluded)
                             },
                             leadingContent = {
-                                AndroidView(
-                                    factory = { ctx -> ImageView(ctx) },
-                                    update = { it.setImageDrawable(act.icon) },
+                                Image(
+                                    bitmap = activityIcon,
+                                    contentDescription = null,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
