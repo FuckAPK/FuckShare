@@ -9,7 +9,6 @@
             android:action="android.intent.action.VIEW"
             android:targetClass="org.lyaaz.fuckshare.shortcut.ClearCacheActivity"
             android:targetPackage="org.lyaaz.fuckshare" />
-        <categories android:name="android.shortcut.conversation" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -20,6 +19,5 @@
             android:action="android.intent.action.VIEW"
             android:targetClass="org.lyaaz.fuckshare.shortcut.ResetSettingsActivity"
             android:targetPackage="org.lyaaz.fuckshare" />
-        <categories android:name="android.shortcut.conversation" />
     </shortcut>
 </shortcuts>

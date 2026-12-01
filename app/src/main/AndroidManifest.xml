@@ -3,10 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <queries>
-        <package android:name="org.lyaaz.fuckshare.ext" />
-    </queries>
+
     <application
+        android:name=".FuckShareApplication"
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
@@ -169,6 +168,7 @@
 
     </application>
     <queries>
+        <package android:name="org.lyaaz.fuckshare.ext" />
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="*/*" />

@@ -2,8 +2,5 @@
 <paths>
     <cache-path
         name="files"
-        path="/" />
-    <cache-path
-        name="logs"
-        path="logs/" />
+        path="shared/" />
 </paths>

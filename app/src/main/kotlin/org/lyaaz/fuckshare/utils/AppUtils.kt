@@ -1,6 +1,5 @@
 package org.lyaaz.fuckshare.utils
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,7 +8,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.os.CountDownTimer
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -17,39 +18,47 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import org.lyaaz.fuckshare.ClearCacheWorker
 import timber.log.Timber
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Utility class containing various methods for common tasks in the application.
+ * Utility class containing common helpers for the application.
  */
 object AppUtils {
-    
-    /**
-     * Generates a random string using UUID.
-     *
-     * @return A randomly generated string.
-     */
-    inline val randomString: String
+
+    private const val SHARED_CACHE_DIR = "shared"
+    private val uuidDirRegex = Regex(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    val randomString: String
         get() = UUID.randomUUID().toString()
 
-    /**
-     * Retrieves shared preferences considering security measures.
-     * Uses caching to avoid repeated preference name computation.
-     *
-     * @param context The context used to access shared preferences.
-     * @return Shared preferences instance.
-     */
     fun getPrefs(context: Context): SharedPreferences {
         val prefsName = "${context.packageName}_preferences"
         return context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     }
 
+    fun sharedCacheDir(context: Context): File {
+        return File(context.cacheDir, SHARED_CACHE_DIR)
+    }
+
     /**
-     * Schedules a periodic worker for clearing cache.
-     *
-     * @param context The context used to schedule the worker.
+     * Lists shared cache entries plus legacy root-level UUID temp directories from older versions.
      */
+    fun listCacheEntries(context: Context): List<File> {
+        val entries = mutableListOf<File>()
+        sharedCacheDir(context).listFiles()?.let { entries.addAll(it) }
+        context.cacheDir.listFiles()?.forEach { file ->
+            if (file.isDirectory && uuidDirRegex.matches(file.name)) {
+                entries.add(file)
+            }
+        }
+        return entries
+    }
+
     fun scheduleClearCacheWorker(context: Context) {
         val clearCacheWorkRequest: PeriodicWorkRequest = PeriodicWorkRequest.Builder(
             ClearCacheWorker::class.java,
@@ -65,61 +74,45 @@ object AppUtils {
     }
 
     /**
-     * Displays a toast message with a countdown timer.
-     * Optimized to reduce object allocations.
-     *
-     * @param context The context used to display the toast.
-     * @param message The message to be displayed.
-     * @param length The duration for which the toast is displayed.
+     * Displays a toast message. When [length] > 0, cancels the toast after [length] milliseconds;
+     * when [length] <= 0, shows a standard [Toast.LENGTH_LONG] toast (used for error notifications).
      */
     fun showToast(context: Context, message: String, length: Int) {
-        val toast = Toast.makeText(context, message, Toast.LENGTH_LONG)
-        if (length <= 0) {
+        val appContext = context.applicationContext
+        val showAction = {
+            val toast = Toast.makeText(appContext, message, Toast.LENGTH_LONG)
             toast.show()
-            return
-        }
-        
-        val toastCountDown = object : CountDownTimer(length.toLong(), 1000L) {
-            override fun onTick(millisUntilFinished: Long) {
-                toast.show()
-            }
-
-            override fun onFinish() {
-                toast.cancel()
+            if (length > 0) {
+                mainHandler.postDelayed({ toast.cancel() }, length.toLong())
             }
         }
-        toast.show()
-        toastCountDown.start()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            showAction()
+        } else {
+            mainHandler.post(showAction)
+        }
     }
 
     /**
-     * Clears cache files older than a specified time duration.
-     * Optimized for better performance and memory usage.
-     *
-     * @param context The context used to access the cache directory.
-     * @param timeDurationMillis The time duration in milliseconds.
-     * @return `true` if the operation is successful, otherwise `false`.
+     * Clears shared cache files older than [timeDurationMillis].
+     * When [timeDurationMillis] <= 0, removes all files in the shared cache directory.
      */
     fun clearCache(context: Context, timeDurationMillis: Long): Boolean {
         Timber.d("Clearing cache with time duration: $timeDurationMillis")
+        val cacheFiles = listCacheEntries(context)
+        if (cacheFiles.isEmpty()) return true
+        val clearAll = timeDurationMillis <= 0L
         val timeBefore = System.currentTimeMillis() - timeDurationMillis
-        val cacheFiles = context.cacheDir.listFiles() ?: return true
-        
+
         var success = true
         for (file in cacheFiles) {
-            if (file.lastModified() < timeBefore && !file.deleteRecursively()) success = false
+            if ((clearAll || file.lastModified() < timeBefore) && !file.deleteRecursively()) {
+                success = false
+            }
         }
         return success
     }
 
-    /**
-     * Gets the status of a specified activity.
-     * Optimized to reduce redundant operations.
-     *
-     * @param context The context used to access the package manager.
-     * @param activityName The name of the activity.
-     * @return `true` if the activity is enabled, otherwise `false`.
-     */
     fun getActivityStatus(context: Context, activityName: String): Boolean {
         val pm = context.applicationContext.packageManager
         val cn = ComponentName(context.packageName, activityName)
@@ -143,13 +136,6 @@ object AppUtils {
         return status
     }
 
-    /**
-     * Sets the status of a specified activity.
-     *
-     * @param context The context used to access the package manager.
-     * @param activityName The name of the activity.
-     * @param enable `true` to enable the activity, `false` to disable.
-     */
     fun setActivityStatus(context: Context, activityName: String, enable: Boolean) {
         val pm = context.applicationContext.packageManager
         val cn = ComponentName(context.packageName, activityName)
@@ -160,28 +146,31 @@ object AppUtils {
         Timber.d("set activity status: $activityName: $enable")
     }
 
-    /**
-     * Checks if the app has overlay permission.
-     *
-     * @param context The context used to access the application info.
-     * @return `true` if the app has overlay permission, otherwise `false`.
-     */
     fun hasOverlayPermission(context: Context): Boolean {
         return android.provider.Settings.canDrawOverlays(context)
     }
 
-    /**
-     * Checks if the app is in debug mode.
-     * Optimized with inline for better performance.
-     *
-     * @param context The context used to access the application info.
-     * @return `true` if the app is in debug mode, otherwise `false`.
-     */
-    inline fun isDebugMode(context: Context): Boolean {
+    fun isDebugMode(context: Context): Boolean {
         return context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     }
 
-    // Cached debug tree instances to avoid repeated object creation
+    fun Activity.disableTransitions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    fun Activity.disableCloseTransition() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
     private val debugTree by lazy {
         object : Timber.DebugTree() {
             override fun createStackElementTag(element: StackTraceElement): String {
@@ -189,7 +178,7 @@ object AppUtils {
             }
         }
     }
-    
+
     private val releaseTree by lazy {
         object : Timber.DebugTree() {
             override fun createStackElementTag(element: StackTraceElement): String {
@@ -202,12 +191,7 @@ object AppUtils {
         }
     }
 
-    /**
-     * Plants a [Timber.DebugTree] if the app is in debug mode.
-     * Optimized to reuse tree instances and avoid repeated creation.
-     *
-     * @param context The context used to access the application info.
-     */
+    @Synchronized
     fun timberPlantTree(context: Context) {
         if (Timber.treeCount == 0) {
             val tree = if (isDebugMode(context)) debugTree else releaseTree
@@ -215,12 +199,6 @@ object AppUtils {
         }
     }
 
-    /**
-     * Copies text to the clipboard.
-     *
-     * @param context The context used to access the clipboard.
-     * @param text The text to be copied.
-     */
     fun copyToClipboard(context: Context, text: String) {
         val clipboard =
             context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

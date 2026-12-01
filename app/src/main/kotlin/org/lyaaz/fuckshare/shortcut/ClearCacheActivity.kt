@@ -8,24 +8,22 @@ import org.lyaaz.fuckshare.utils.AppUtils
 import timber.log.Timber
 
 class ClearCacheActivity : Activity() {
-    public override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppUtils.timberPlantTree(this)
-        val files = cacheDir.listFiles()
-        val message = if (files?.isEmpty() == true) {
+        val files = AppUtils.listCacheEntries(this)
+        val message = if (files.isEmpty()) {
             Timber.d("No cache")
-            resources.getString(R.string.clear_cache_empty)
+            getString(R.string.clear_cache_empty)
         } else {
-            // clear all cache
             val status = AppUtils.clearCache(this, 0)
             Timber.d("Cache cleared with result: $status")
             if (status) {
-                resources.getString(R.string.clear_cache_success)
+                getString(R.string.clear_cache_success)
             } else {
-                resources.getString(R.string.clear_cache_failed)
+                getString(R.string.clear_cache_failed)
             }
         }
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
         finish()
     }
 }
