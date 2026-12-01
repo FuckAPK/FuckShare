@@ -2,7 +2,6 @@ package org.lyaaz.fuckshare.exifhelper
 
 import org.lyaaz.fuckshare.utils.ByteUtils
 import org.lyaaz.fuckshare.utils.ByteUtils.toUShort
-import org.lyaaz.fuckshare.utils.FileUtils
 import timber.log.Timber
 import java.io.EOFException
 import java.io.IOException
@@ -66,7 +65,7 @@ class JpegExifHelper : ExifHelper {
                     chunkDataLength = lenBytes.toUShort(ByteOrder.BIG_ENDIAN).toLong() - 2
                     if (chunkDataLength < 0) throw ImageFormatException()
                     bos.write(lenBytes)
-                    if (FileUtils.copy(bis, bos, chunkDataLength) != chunkDataLength) {
+                    if (ByteUtils.copy(bis, bos, chunkDataLength) != chunkDataLength) {
                         throw ImageFormatException()
                     }
                     bis.copyTo(bos)
@@ -86,7 +85,7 @@ class JpegExifHelper : ExifHelper {
                             bos.write(lenBytes)
                             bos.write(header)
                             Timber.d("Copy ICC_PROFILE chunk: $makerName size: ${chunkDataLength + header.size + 4}")
-                            chunkDataLength -= FileUtils.copy(bis, bos, chunkDataLength)
+                            chunkDataLength -= ByteUtils.copy(bis, bos, chunkDataLength)
                         } else {
                             Timber.d("Discard chunk: $makerName size: ${chunkDataLength + header.size + 4}")
                             chunkDataLength -= ByteUtils.skipNBytes(bis, chunkDataLength)
@@ -101,7 +100,7 @@ class JpegExifHelper : ExifHelper {
                     ByteUtils.readFully(bis, lenBytes)
                     chunkDataLength = lenBytes.toUShort(ByteOrder.BIG_ENDIAN).toLong() - 2
                     if (chunkDataLength < 0) throw ImageFormatException()
-                    Timber.d("Discord chunk: $makerName size: ${chunkDataLength + 4}")
+                    Timber.d("Discard chunk: $makerName size: ${chunkDataLength + 4}")
                     chunkDataLength -= ByteUtils.skipNBytes(bis, chunkDataLength)
                 }
 
@@ -112,7 +111,7 @@ class JpegExifHelper : ExifHelper {
                     bos.write(maker)
                     bos.write(lenBytes)
                     Timber.d("Copy chunk: $makerName size: ${chunkDataLength + 4}")
-                    chunkDataLength -= FileUtils.copy(bis, bos, chunkDataLength)
+                    chunkDataLength -= ByteUtils.copy(bis, bos, chunkDataLength)
                 }
             }
 

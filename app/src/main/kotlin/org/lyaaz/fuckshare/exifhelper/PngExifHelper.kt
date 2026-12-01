@@ -2,7 +2,6 @@ package org.lyaaz.fuckshare.exifhelper
 
 import org.lyaaz.fuckshare.utils.ByteUtils
 import org.lyaaz.fuckshare.utils.ByteUtils.toUInt
-import org.lyaaz.fuckshare.utils.FileUtils
 import timber.log.Timber
 import java.io.IOException
 import java.io.InputStream
@@ -35,10 +34,10 @@ class PngExifHelper : ExifHelper {
                 bos.write(chunkLengthBytes)
                 bos.write(chunkNameBytes)
                 Timber.d("Copy chunk: $chunkName size: ${chunkDataCRCLength + 4}")
-                FileUtils.copy(bis, bos, chunkDataCRCLength)
+                ByteUtils.copy(bis, bos, chunkDataCRCLength)
             } else {
                 // skip chunkData and chunkCrc
-                Timber.d("Discord chunk: $chunkName size: ${chunkDataCRCLength + 4}")
+                Timber.d("Discard chunk: $chunkName size: ${chunkDataCRCLength + 4}")
                 ByteUtils.skipNBytes(bis, chunkDataCRCLength)
             }
             if (chunkDataCRCLength != 0L) {

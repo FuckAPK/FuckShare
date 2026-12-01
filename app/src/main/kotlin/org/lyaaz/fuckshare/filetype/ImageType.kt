@@ -62,9 +62,9 @@ enum class ImageType(
     ),
     HEIC(
         false, "heic", setOf(
-            mapOf(
-                4 to "ftypmif1".toByteArray(Charsets.US_ASCII)
-            )
+            mapOf(4 to "ftypmif1".toByteArray(Charsets.US_ASCII)),
+            mapOf(4 to "ftypheic".toByteArray(Charsets.US_ASCII)),
+            mapOf(4 to "ftypheix".toByteArray(Charsets.US_ASCII))
         )
     ),
     JP2(

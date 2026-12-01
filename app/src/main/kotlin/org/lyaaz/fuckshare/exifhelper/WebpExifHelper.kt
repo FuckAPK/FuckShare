@@ -2,7 +2,6 @@ package org.lyaaz.fuckshare.exifhelper
 
 import org.lyaaz.fuckshare.utils.ByteUtils
 import org.lyaaz.fuckshare.utils.ByteUtils.toUInt
-import org.lyaaz.fuckshare.utils.FileUtils
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
@@ -15,8 +14,8 @@ import java.nio.ByteOrder
 class WebpExifHelper : ExifHelper {
     @Throws(IOException::class, ImageFormatException::class)
     override fun removeMetadata(inputStream: InputStream, outputStream: OutputStream) {
-        val bis = inputStream.buffered(BUFFER_SIZE)
-        val bos = outputStream.buffered(BUFFER_SIZE)
+        val bis = inputStream.buffered()
+        val bos = outputStream.buffered()
 
         val chunkNameBytes = ByteArray(4)
         val chunkDataLenBytes = ByteArray(4)
@@ -62,7 +61,7 @@ class WebpExifHelper : ExifHelper {
                 bos.write(chunkNameBytes)
                 bos.write(chunkDataLenBytes)
                 Timber.d("Copy chunk: $chunkName size: $realChunkDataLength")
-                realChunkDataLength -= FileUtils.copy(bis, bos, realChunkDataLength)
+                realChunkDataLength -= ByteUtils.copy(bis, bos, realChunkDataLength)
             }
             if (realChunkDataLength != 0L) {
                 throw ImageFormatException()
@@ -84,7 +83,6 @@ class WebpExifHelper : ExifHelper {
     }
 
     companion object {
-        private const val BUFFER_SIZE = 16 * 1024 // 16KB buffer
         private const val VP8X_PAYLOAD_SIZE = 10
         private const val VP8X_EXIF_FLAG = 0x08
         private const val VP8X_XMP_FLAG = 0x04

@@ -18,19 +18,26 @@ interface ExifHelper {
     companion object {
         @Throws(IOException::class)
         fun writeBackMetadata(exifFrom: ExifInterface, exifTo: ExifInterface, tags: Set<String?>) {
-            val tagsValue = tags.asSequence()
-                .filterNotNull()
-                .map { it to exifFrom.getAttribute(it) }
-                .filterNot { it.second == null }
-                .filterNot { it.first == ExifInterface.TAG_ORIENTATION && it.second == ExifInterface.ORIENTATION_UNDEFINED.toString() }
+            val tagsToWrite = buildMap {
+                for (tag in tags) {
+                    if (tag == null) continue
+                    val value = exifFrom.getAttribute(tag) ?: continue
+                    if (tag == ExifInterface.TAG_ORIENTATION &&
+                        value == ExifInterface.ORIENTATION_UNDEFINED.toString()
+                    ) {
+                        continue
+                    }
+                    put(tag, value)
+                }
+            }
 
-            if (tagsValue.count() == 0) {
+            if (tagsToWrite.isEmpty()) {
                 Timber.d("no tags rewrite")
                 return
             }
 
-            tagsValue.forEach { exifTo.setAttribute(it.first, it.second) }
-            Timber.d("tags rewrite: ${tagsValue.toMap()}")
+            tagsToWrite.forEach { (tag, value) -> exifTo.setAttribute(tag, value) }
+            Timber.d("tags rewrite: $tagsToWrite")
             exifTo.saveAttributes()
         }
     }
