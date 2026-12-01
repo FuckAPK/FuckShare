@@ -101,6 +101,16 @@ class Settings private constructor(private val prefs: SharedPreferences) {
             return prefs.getBoolean(PREF_ENABLE_MANAGE_TARGETS, DEFAULT_ENABLE_MANAGE_TARGETS)
         }
 
+    val showDisabledApps: Boolean
+        get() {
+            return prefs.getBoolean(PREF_SHOW_DISABLED_APPS, DEFAULT_SHOW_DISABLED_APPS)
+        }
+
+    val showDisabledComponents: Boolean
+        get() {
+            return prefs.getBoolean(PREF_SHOW_DISABLED_COMPONENTS, DEFAULT_SHOW_DISABLED_COMPONENTS)
+        }
+
     enum class VideoToGIFQualityOptions(val value: Int) {
         LOW(0),
         MEDIUM(1),
