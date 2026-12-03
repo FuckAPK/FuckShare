@@ -98,7 +98,8 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:icon="@mipmap/ic_reset"
-            android:theme="@android:style/Theme.NoDisplay" />
+            android:taskAffinity=""
+            android:theme="@style/Theme.FuckShare.Transparent" />
 
         <activity
             android:name=".ContentProxyActivity"

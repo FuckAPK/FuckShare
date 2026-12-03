@@ -30,6 +30,9 @@
     <string name="unit_ms" translatable="false">ms</string>
     <string name="unit_kB" translatable="false">kB</string>
     <string name="title_reset_settings">Reset settings</string>
+    <string name="desc_reset_settings_confirm">Reset all settings to their default values?</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_cancel">Cancel</string>
     <string name="toast_settings_reset">RESET!</string>
     <string name="compose_shortcut_reset_settings">Reset settings</string>
     <string name="toast_permission_granted">Permission granted!</string>

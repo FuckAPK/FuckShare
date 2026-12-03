@@ -25,6 +25,9 @@
     <string name="title_enable_video_rename">视频重命名</string>
     <string name="title_video_to_gif_size_KB">视频最大文件大小</string>
     <string name="title_reset_settings">重置设置</string>
+    <string name="desc_reset_settings_confirm">确定要将所有设置重置为默认值吗？</string>
+    <string name="action_reset">重置</string>
+    <string name="action_cancel">取消</string>
     <string name="toast_settings_reset">已重置！</string>
     <string name="compose_shortcut_reset_settings">重置设置</string>
     <string name="toast_permission_granted">权限已获取！</string>

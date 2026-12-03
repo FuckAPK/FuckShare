@@ -15,8 +15,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +29,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -374,6 +379,7 @@ fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
     }
     var enableManageTargets by remember { mutableStateOf(settings.enableManageTargets) }
     var extSettingsComponent by remember { mutableStateOf(resolveExtSettingsComponent(context)) }
+    var showResetConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -514,10 +520,53 @@ fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
             title = stringResource(R.string.title_reset_settings),
             summary = null,
             onClick = {
-                prefs.edit { clear() }
-                Toast.makeText(context, R.string.toast_settings_reset, Toast.LENGTH_SHORT)
-                    .show()
+                showResetConfirmDialog = true
             }
         )
     }
+
+    if (showResetConfirmDialog) {
+        ResetSettingsConfirmDialog(
+            onConfirm = {
+                showResetConfirmDialog = false
+                prefs.edit { clear() }
+                Toast.makeText(context, R.string.toast_settings_reset, Toast.LENGTH_SHORT)
+                    .show()
+            },
+            onDismiss = {
+                showResetConfirmDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+internal fun ResetSettingsConfirmDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(text = stringResource(R.string.title_reset_settings))
+        },
+        text = {
+            Text(text = stringResource(R.string.desc_reset_settings_confirm))
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                )
+            ) {
+                Text(text = stringResource(R.string.action_reset))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }
