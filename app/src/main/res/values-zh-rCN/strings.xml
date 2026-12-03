@@ -63,4 +63,12 @@
     <string name="share_targets_all_excluded">全部排除 · %1$d/%2$d</string>
     <string name="share_targets_partially_excluded">部分排除 · %1$d/%2$d</string>
     <string name="title_module_setting">模块设置</string>
+    <string name="label_save_as">保存为</string>
+    <string name="title_enable_save_as">开启保存为</string>
+    <string name="desc_enable_save_as">在分享菜单中显示，可保存到本地</string>
+    <string name="save_as_success">已保存</string>
+    <string name="save_as_multiple_success">已保存 %1$d 个文件</string>
+    <string name="save_as_partial_failed">已保存 %1$d/%2$d 个文件</string>
+    <string name="save_as_failed">保存失败</string>
+    <string name="save_as_no_file_picker">未找到系统文件保存界面</string>
 </resources>

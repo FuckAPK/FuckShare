@@ -68,4 +68,12 @@
     <string name="share_targets_all_excluded">All excluded · %1$d/%2$d</string>
     <string name="share_targets_partially_excluded">Partially excluded · %1$d/%2$d</string>
     <string name="title_module_setting">Module Setting</string>
+    <string name="label_save_as">Save as</string>
+    <string name="title_enable_save_as">Enable save as</string>
+    <string name="desc_enable_save_as">show in share menu to save locally</string>
+    <string name="save_as_success">Saved</string>
+    <string name="save_as_multiple_success" tools:ignore="PluralsCandidate">Saved %1$d files</string>
+    <string name="save_as_partial_failed" tools:ignore="PluralsCandidate">Saved %1$d of %2$d files</string>
+    <string name="save_as_failed">Failed to save</string>
+    <string name="save_as_no_file_picker">No file picker available</string>
 </resources>

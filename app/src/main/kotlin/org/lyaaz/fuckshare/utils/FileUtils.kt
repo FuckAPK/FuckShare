@@ -232,7 +232,7 @@ object FileUtils {
         return extension?.takeIf { it.isNotBlank() }
     }
 
-    private fun getRealFileName(context: Context, uri: Uri): String? {
+    internal fun getRealFileName(context: Context, uri: Uri): String? {
         val name = when (uri.scheme) {
             ContentResolver.SCHEME_FILE -> uri.path?.let { File(it).name }
             ContentResolver.SCHEME_CONTENT -> runCatching {

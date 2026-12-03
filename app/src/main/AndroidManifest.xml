@@ -70,6 +70,27 @@
             android:taskAffinity=""
             android:theme="@style/Theme.FuckShare.Transparent" />
 
+        <activity
+            android:name=".SaveAsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:enabled="false"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/label_save_as"
+            android:taskAffinity=""
+            android:theme="@style/Theme.FuckShare.Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <activity-alias
             android:name=".ViewerActivity"
             android:enabled="false"

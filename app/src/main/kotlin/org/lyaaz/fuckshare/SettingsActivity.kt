@@ -366,6 +366,7 @@ fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val launcherActivityName = "org.lyaaz.fuckshare.LauncherActivity"
     val viewerActivityName = "org.lyaaz.fuckshare.ViewerActivity"
+    val saveAsActivityName = SaveAsActivity::class.java.name
     var toastTimeMS by remember { mutableStateOf(settings.toastTimeMS.toString()) }
     var enableQRCodeToTextAction by remember { mutableStateOf(settings.enableQRCodeToTextAction) }
     var enableTextToLinkAction by remember {
@@ -373,6 +374,9 @@ fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
     }
     var enableViewer by remember {
         mutableStateOf(AppUtils.getActivityStatus(context, viewerActivityName))
+    }
+    var enableSaveAs by remember {
+        mutableStateOf(AppUtils.getActivityStatus(context, saveAsActivityName))
     }
     var enableLauncherIcon by remember {
         mutableStateOf(AppUtils.getActivityStatus(context, launcherActivityName))
@@ -387,6 +391,7 @@ fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
                 enableTextToLinkAction =
                     settings.enableTextToLinkAction && AppUtils.hasOverlayPermission(context)
                 enableViewer = AppUtils.getActivityStatus(context, viewerActivityName)
+                enableSaveAs = AppUtils.getActivityStatus(context, saveAsActivityName)
                 enableLauncherIcon = AppUtils.getActivityStatus(context, launcherActivityName)
                 extSettingsComponent = resolveExtSettingsComponent(context)
             }
@@ -505,6 +510,15 @@ fun MiscellaneousCategory(settings: Settings, prefs: SharedPreferences) {
             onCheckedChange = {
                 AppUtils.setActivityStatus(context, viewerActivityName, it)
                 enableViewer = AppUtils.getActivityStatus(context, viewerActivityName)
+            }
+        )
+        SwitchPreferenceItem(
+            title = stringResource(R.string.title_enable_save_as),
+            summary = stringResource(R.string.desc_enable_save_as),
+            checked = enableSaveAs,
+            onCheckedChange = {
+                AppUtils.setActivityStatus(context, saveAsActivityName, it)
+                enableSaveAs = AppUtils.getActivityStatus(context, saveAsActivityName)
             }
         )
         SwitchPreferenceItem(
