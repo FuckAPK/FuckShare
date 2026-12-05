@@ -12,6 +12,9 @@ android {
         generateLocaleConfig = true
         localeFilters.add("zh-rCN")
     }
+    buildFeatures {
+        resValues = true
+    }
     buildTypes {
         debug {
             resValue("string", "app_name", "FS debug")
